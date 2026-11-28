@@ -39,7 +39,9 @@ func init() {
 
 func heartbeatCommand(cmd *cobra.Command, args []string) error {
 	// Reap zombie children so fork bomb corpses free their PID slots promptly.
-	reaper.Start()
+	// The keepalive waits for no child of its own, so the reaper keeps no exit
+	// status and its memory stays flat however long the container lives.
+	reaper.StartDiscarding()
 
 	// The Go runtime's thread count follows the container's CPU quota so the
 	// keepalive takes few of the RLIMIT_NPROC slots it shares with the student
