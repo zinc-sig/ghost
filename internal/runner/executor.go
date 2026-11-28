@@ -64,8 +64,8 @@ type Result struct {
 //
 // OWNERSHIP CAVEAT: a process may fchmod only a file it owns (absent CAP_FOWNER).
 // In the sandbox the driver's init step pre-creates /output/{stdout,stderr,
-// .heartbeat,.result} as ROOT-owned 0666 while ghost runs as a NON-root uid, so
-// fchmod there returns EPERM. Tightening a root-owned file is core's job, not
+// .result} as ROOT-owned 0666 while ghost runs as a NON-root uid, so fchmod
+// there returns EPERM. Tightening a root-owned file is core's job, not
 // ghost's. We therefore tolerate EPERM/ENOSYS as a no-op (not a run failure) and
 // surface any other error. When ghost DOES own the file (standalone use, or a
 // re-run over a ghost-created file) the result is guaranteed 0600.

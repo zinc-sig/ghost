@@ -93,13 +93,11 @@ func writeHeartbeat(path string) error {
 	// liveness; authoritative recycling must be corroborated host-side (daemon
 	// container state), so core treats .heartbeat as a hint only.
 	//
-	// Open+fchmod rather than os.WriteFile so a PRE-EXISTING broader-mode
-	// .heartbeat is tightened too (O_CREAT's mode applies only on creation).
-	// OWNERSHIP CAVEAT: fchmod succeeds only on a file ghost owns. The driver
-	// pre-creates /output/.heartbeat root-owned 0666 while ghost runs non-root, so
-	// fchmod returns EPERM there. Ghost treats this as a no-op, because tightening
-	// a root-owned file is core's job. When ghost owns the file it is guaranteed
-	// 0600.
+	// Open and fchmod rather than os.WriteFile, so a pre-existing .heartbeat
+	// with a broader mode is tightened too; O_CREAT's mode applies only on
+	// creation. fchmod succeeds only on a file ghost owns. A file that another
+	// user created for the keepalive keeps the mode that user gave it, so EPERM
+	// is not a write failure.
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
