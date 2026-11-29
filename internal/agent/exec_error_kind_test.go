@@ -174,6 +174,10 @@ func TestStdinErrorKind(t *testing.T) {
 			fmt.Errorf("failed to stage stdin: %w", &fs.PathError{Op: "write", Path: staged, Err: syscall.ENOSPC}), contract.ErrorKindInfra},
 		{"a refused staging write", "input.txt",
 			fmt.Errorf("failed to stage stdin: %w", &fs.PathError{Op: "open", Path: staged, Err: syscall.EACCES}), contract.ErrorKindInfra},
+		{"a missing file outside the workspace", "/data/missing.in",
+			fmt.Errorf("failed to open /data/missing.in: %w", syscall.ENOENT), contract.ErrorKindCommand},
+		{"a read error on a file outside the workspace", "/data/in",
+			fmt.Errorf("failed to stage stdin: %w", &fs.PathError{Op: "read", Path: "/data/in", Err: syscall.EIO}), contract.ErrorKindInfra},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
