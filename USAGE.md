@@ -177,7 +177,8 @@ ghost exec --landlock --workdir /workspace --max-pids=32 --oom-victim \
 
 Landlock filesystem rules:
 - **Read-only**: `/usr`, `/bin`, `/lib`, `/lib64`, `/etc`, `/opt`, `/proc`, `/sys/fs/cgroup`
-- **Read-write**: `/output`, `/tmp`, and `--workdir`
+- **Read-write**: `/output`, `/tmp`, `/dev`, and `--workdir`
+- **Read-only, one file**: the `-i` file, when it is a regular file. The command holds it as its standard input and can open it again by path, as `sqlcmd -i /dev/stdin` does. The rule covers that file alone, so its directory and the other files in it stay denied. Any other kind of input, such as `/dev/null`, adds no rule.
 
 ### Sandbox Isolation (legacy run)
 
