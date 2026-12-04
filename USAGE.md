@@ -68,6 +68,8 @@ ghost agent
 
 Runs ghost in agent mode (RFD 0015 grading runtime): a long-lived Temporal worker inside a grading container. The agent joins a per-run task queue and serves exactly two activities: `ghost-fetch-submission` (stages the run's inputs in the workspace: the prefix downloads, then the teacher objects written over them, then the student's answer placed at the pipeline's submission path; the workspace staging section of `internal/agent/README.md` states the rules) and `ghost-run-exec` (runs one resolved exec spec). Each command is executed in a sandboxed **child** process via `ghost exec --landlock --workdir <wd> --max-pids=N --max-file-bytes=N --oom-victim`; the agent process itself is never sandboxed because Landlock and `RLIMIT_NPROC` are process-wide and irreversible. Per exec the agent applies the spec's timeout, its per-file output limit, and its memory budget (`memory_limit_bytes`, enforced on the exec's process group by a sampler; 0 means no per-exec budget), marks the child as the preferred out-of-memory victim, and reports the peak memory it sampled. The memory budgets section of `internal/agent/README.md` explains the layers and the attribution rule. Network isolation is the container/cluster's responsibility (egress NetworkPolicy), not ghost's. When the agent is PID 1 it also reaps zombies.
 
+The command reads a spec's standard input from a regular file in the agent's staging directory. The agent writes `stdin_content` there, copies a `stdin_path` there, and uploads that copy as the stdin artifact. On a regular file a read returns everything up to the size asked for, and a utility such as `head` can leave the rest of the input for the next command. Landlock lets the command read that one file, so a command that reopens `/dev/stdin`, such as `sqlcmd -i /dev/stdin`, works. The rest of the staging directory stays out of reach. The agent opens a `stdin_path` once and follows no symbolic link. A path that passes through a symbolic link fails the exec before the command runs, with error kind `command`. On images where `/bin` and `/lib` link into `/usr`, that includes every path under them. A relative path, or an absolute one inside the workspace, must stay beneath the workspace root. An absolute path outside the workspace must be a regular file that is not on procfs. The path `/dev/null` gives an empty input.
+
 The wire contract (activity names, payload shapes, protocol version) is frozen in `internal/agent/contract`. Agent mode has no flags; everything is configured through `GHOST_AGENT_*` environment variables injected by the runner backend at dispatch. The agent strips **every** `GHOST_AGENT_*` variable from the environment of the commands it spawns, so credentials never reach student code. The agent also runs non-dumpable, so its own `/proc/<pid>/environ` stays unreadable by student code even though the sandbox lets commands read `/proc`.
 
 | Environment Variable | Required | Default | Description |
@@ -151,7 +153,7 @@ Behavior:
 - Exits after 5 consecutive write failures
 - Reaps zombie children when running as PID 1 (no-op otherwise)
 
-On Linux, when a process dies its parent must call `wait()` to clear it from the process table. Otherwise it lingers as a zombie holding a PID slot. Orphaned processes (whose parent died first) get reparented to PID 1, which is responsible for reaping them. In a sandbox container `ghost heartbeat` is PID 1, so it inherits this duty: a `SIGCHLD` handler drains zombies via `Wait4(-1, WNOHANG)`. Without it, fork bomb leftovers would exhaust the cgroup `PidsLimit` and block `docker exec` cleanup commands. This is the same role `tini` and `dumb-init` play.
+On Linux, when a process dies its parent must call `wait()` to clear it from the process table. Otherwise it lingers as a zombie holding a PID slot. Orphaned processes (whose parent died first) get reparented to PID 1, which is responsible for reaping them. In a sandbox container `ghost heartbeat` is PID 1, so it inherits this duty: a `SIGCHLD` handler drains zombies via `Wait4(-1, WNOHANG)`. Without it, fork bomb leftovers would exhaust the cgroup `PidsLimit` and block `docker exec` cleanup commands. This is the same role `tini` and `dumb-init` play. The keepalive waits for no child of its own, so it keeps no exit status, and its memory does not grow with the number of processes it reaps.
 
 ## Advanced Features
 
@@ -177,7 +179,8 @@ ghost exec --landlock --workdir /workspace --max-pids=32 --oom-victim \
 
 Landlock filesystem rules:
 - **Read-only**: `/usr`, `/bin`, `/lib`, `/lib64`, `/etc`, `/opt`, `/proc`, `/sys/fs/cgroup`
-- **Read-write**: `/output`, `/tmp`, and `--workdir`
+- **Read-write**: `/output`, `/tmp`, `/dev`, and `--workdir`
+- **Read-only, one file**: the `-i` file, when it is a regular file. The command holds it as its standard input and can open it again by path, as `sqlcmd -i /dev/stdin` does. The rule grants nothing beyond that file. Files near it are reachable only through the other rules. Any other kind of input, such as `/dev/null`, adds no rule.
 
 ### Sandbox Isolation (legacy run)
 

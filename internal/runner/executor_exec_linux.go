@@ -66,9 +66,10 @@ func ExecuteExec(config *Config) error {
 
 	// Apply Landlock filesystem restrictions if requested. Network isolation
 	// is the container/cluster's responsibility (egress NetworkPolicy), not
-	// ghost's.
+	// ghost's. The input file opened above is the command's fd 0, and
+	// ApplySandbox lets the command read it again by path.
 	if config.Landlock {
-		if err := sandbox.ApplySandbox(config.SandboxWorkDir); err != nil {
+		if err := sandbox.ApplySandbox(config.SandboxWorkDir, inputFile); err != nil {
 			return fmt.Errorf("exec: %w", err)
 		}
 	}

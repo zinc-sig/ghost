@@ -206,54 +206,102 @@ func mkdirWorkdir(root, workdir string) error {
 	return mkdirBeneath(absRoot, rel, 0o755)
 }
 
-// stageStdinPath resolves a spec's stdin path and returns the path the
-// child opens. A path inside the workspace, relative or absolute, is
-// opened beneath the root without following a symbolic link and copied to
-// staged, in the agent's staging session, which the command cannot reach;
-// the child and the stdin upload then read the copy. Commands of the run
-// can write the workspace, and both the agent and the child open stdin
-// before Landlock applies, so following a link there would hand the command
-// a file only the agent can read. An absolute path outside the workspace,
-// such as /dev/null, is chosen by the pipeline and used as given.
-func stageStdinPath(root, p, staged string) (string, error) {
+// stageStdinPath copies the file that a spec's stdin path p names to staged,
+// a new file in the agent's staging session, which the command cannot reach.
+// The child takes the copy as its standard input and the stdin upload reads
+// it, so p is opened once. A path inside the workspace, relative or absolute,
+// is opened beneath the root without following a symbolic link, because
+// commands of the run can write the workspace and the agent is not
+// sandboxed. An absolute path outside the workspace is opened by
+// openRegularStdin, and /dev/null stages an empty file.
+func stageStdinPath(root, p, staged string) error {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
-		return "", fmt.Errorf("failed to resolve workspace root %s: %w", root, err)
+		return fmt.Errorf("failed to resolve workspace root %s: %w", root, err)
 	}
-	rel := p
+	clean, rel, outside := filepath.Clean(p), p, false
 	if filepath.IsAbs(p) {
-		r, err := filepath.Rel(absRoot, filepath.Clean(p))
-		if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
-			return p, nil
-		}
+		r, rerr := filepath.Rel(absRoot, clean)
+		outside = rerr != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator))
 		rel = r
 	}
-	src, err := securePathUnder(absRoot, absRoot, rel)
-	if err != nil {
-		return "", err
+	var in *os.File
+	switch {
+	case outside && clean == os.DevNull:
+		// An empty input: nothing is opened that a command could replace.
+	case outside:
+		if in, err = openRegularStdin(clean); err != nil {
+			return err
+		}
+	default:
+		src, err := securePathUnder(absRoot, absRoot, rel)
+		if err != nil {
+			return err
+		}
+		if src == absRoot {
+			return fmt.Errorf("path %q is the workspace root", p)
+		}
+		below, err := filepath.Rel(absRoot, src)
+		if err != nil {
+			return err
+		}
+		if in, err = openBeneath(absRoot, below); err != nil {
+			return err
+		}
 	}
-	if src == absRoot {
-		return "", fmt.Errorf("path %q is the workspace root", p)
+	if in != nil {
+		defer func() { _ = in.Close() }()
 	}
-	below, err := filepath.Rel(absRoot, src)
-	if err != nil {
-		return "", err
-	}
-	in, err := openBeneath(absRoot, below)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = in.Close() }()
 	out, err := os.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return "", fmt.Errorf("failed to stage stdin: %w", err)
+		return fmt.Errorf("failed to stage stdin: %w", err)
 	}
-	_, err = io.Copy(out, in)
+	if in != nil {
+		_, err = io.Copy(out, in)
+	}
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return "", fmt.Errorf("failed to stage stdin: %w", err)
+		return fmt.Errorf("failed to stage stdin: %w", err)
 	}
-	return staged, nil
+	return nil
+}
+
+// errStdinRefused marks an absolute stdin path outside the workspace that
+// the agent refuses to open: one that passes through a symbolic link, a file
+// on procfs, or a file that is not regular. The spec names the path, or a
+// command left a link at it, so a rerun of the exec fails the same way.
+var errStdinRefused = errors.New("stdin path refused")
+
+// openRegularStdin opens path, an absolute stdin path outside the workspace,
+// for reading and requires a regular file. It follows no symbolic link,
+// because a command can plant one in a directory it may write, such as /tmp,
+// and the agent is not sandboxed; refusing every link also refuses magic
+// links such as /dev/stdin and /proc/self/fd/N. It refuses a file on procfs,
+// where a path such as /proc/<pid>/environ names the agent's environment,
+// which holds the run credentials. The open does not block, so a FIFO does
+// not stall the exec. A refusal wraps errStdinRefused.
+func openRegularStdin(path string) (*os.File, error) {
+	fd, err := unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_NONBLOCK | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_NO_SYMLINKS,
+	})
+	if errors.Is(err, unix.ELOOP) {
+		return nil, fmt.Errorf("%w: %s passes through a symbolic link", errStdinRefused, path)
+	}
+	if err != nil {
+		// No fallback where openat2 is unavailable: a plain open follows links.
+		return nil, fmt.Errorf("failed to open %s: %w", path, err)
+	}
+	var sfs unix.Statfs_t
+	if err := unix.Fstatfs(fd, &sfs); err != nil {
+		_ = unix.Close(fd)
+		return nil, fmt.Errorf("failed to stat the filesystem of %s: %w", path, err)
+	}
+	if sfs.Type == unix.PROC_SUPER_MAGIC {
+		_ = unix.Close(fd)
+		return nil, fmt.Errorf("%w: %s is on procfs", errStdinRefused, path)
+	}
+	return regularFile(fd, path, path, "the file", errStdinRefused)
 }

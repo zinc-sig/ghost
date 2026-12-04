@@ -94,7 +94,10 @@ for `command`.
   directory, a FIFO, a file where a directory belongs, a mode the agent
   cannot write through), at the workdir, the stdin path, a capture copy
   destination, or the capture itself. A stdin path naming a workspace file
-  that does not exist is `command` as well.
+  that does not exist is `command` as well. An absolute stdin path outside
+  the workspace that cannot be opened is `command` as well. That covers a
+  missing file, a path through a symbolic link, a file on procfs, and a file
+  that is not regular.
 - When one exec has errors of both kinds, the kind is `infra`, so the run is
   retried. A command that fills the disk is retried too, and when the retry
   fails the same way core leaves the score ungraded for staff to review.
