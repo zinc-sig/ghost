@@ -169,7 +169,8 @@ type collector struct {
 
 // collect walks one workspace-relative path: the whole workspace for the
 // empty string, otherwise a directory or a regular file. A path that does
-// not exist, or that is a symbolic link or any other type, adds nothing.
+// not exist, that the agent cannot reach, or that is a symbolic link or any
+// other type, adds nothing.
 func (c *collector) collect(rel string) error {
 	if rel == "" {
 		return c.walkDir("")
@@ -350,7 +351,10 @@ func skippable(err error) bool {
 }
 
 // lstatBeneath returns the file type of rel, a path FilePathValid accepts,
-// without following a symbolic link in any component.
+// without following a symbolic link in any component. A refusal wraps
+// errWorkspacePathRefused, so a path the agent cannot reach, such as one in
+// a directory it may list and not search, is left out like the walk leaves
+// it out.
 func lstatBeneath(root, rel string) (uint32, error) {
 	parts := strings.Split(rel, "/")
 	dirfd, err := walkBeneath(root, parts[:len(parts)-1], false, 0, errWorkspacePathRefused)
@@ -360,7 +364,7 @@ func lstatBeneath(root, rel string) (uint32, error) {
 	defer func() { _ = unix.Close(dirfd) }()
 	var st unix.Stat_t
 	if err := unix.Fstatat(dirfd, parts[len(parts)-1], &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return 0, err
+		return 0, pathError(errWorkspacePathRefused, rel, "the path", err)
 	}
 	return uint32(st.Mode) & unix.S_IFMT, nil
 }

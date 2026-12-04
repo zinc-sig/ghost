@@ -446,6 +446,48 @@ func TestCollectFiles_NamedPaths(t *testing.T) {
 	}
 }
 
+// TestCollectFiles_NamedPathsTheAgentCannotReach asserts that a named path
+// the agent cannot reach is left out without failing the collect or marking
+// it truncated, as the whole-workspace walk leaves it out: a file in a
+// directory the agent can list and not search, an unreadable file, and a
+// directory the agent cannot open.
+func TestCollectFiles_NamedPathsTheAgentCannotReach(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reaches every path whatever the mode")
+	}
+	cfg := newTestConfig(t)
+	env := newActivityEnv(t, cfg, newFakeStore())
+	ws := cfg.Workdir
+	writeWorkspaceFile(t, ws, "ok.txt", "reachable\n")
+	writeWorkspaceFile(t, ws, "unsearchable/inside.txt", "listed, not reached\n")
+	writeWorkspaceFile(t, ws, "locked.txt", "unreadable\n")
+	writeWorkspaceFile(t, ws, "lockdir/inside.txt", "unreachable\n")
+	for rel, mode := range map[string]os.FileMode{"unsearchable": 0o600, "locked.txt": 0, "lockdir": 0} {
+		if err := os.Chmod(filepath.Join(ws, rel), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(filepath.Join(ws, "unsearchable"), 0o755)
+		_ = os.Chmod(filepath.Join(ws, "lockdir"), 0o755)
+	})
+
+	for name, paths := range map[string][]string{
+		"named":           {"ok.txt", "unsearchable/inside.txt", "locked.txt", "lockdir"},
+		"whole workspace": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, err := collectRun(t, env, collectInput(paths...))
+			if err != nil {
+				t.Fatalf("CollectFiles failed: %v", err)
+			}
+			if got, want := manifestPaths(res), []string{"ok.txt"}; !reflect.DeepEqual(got, want) || res.Truncated {
+				t.Errorf("paths = %q truncated %v, want %q untruncated", got, res.Truncated, want)
+			}
+		})
+	}
+}
+
 // TestCollectFiles_RefusesInvalidInput asserts that a named path outside
 // the workspace and a bound out of range fail with the non-retryable files
 // error before anything is read.
