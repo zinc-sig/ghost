@@ -14,7 +14,12 @@
 // correctly; a field that is optional on the wire can still need the bump.
 package contract
 
-import "time"
+import (
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
 
 // ProtocolVersion is the newest protocol this contract describes and is
 // carried on every activity input. The agent accepts any version from
@@ -27,13 +32,15 @@ import "time"
 // Version 2 requires memory-budget enforcement and the concurrency setting
 // in EnvMaxConcurrentExecs, which the container memory cap depends on.
 // Version 3 (ProtocolVersionObjects) adds FetchSubmissionInput.Objects and
-// FetchSubmissionInput.Answer, and version 4 (ProtocolVersionPlacements)
-// adds FetchSubmissionInput.Placements; an input carrying a field below the
-// version that introduced it is a mismatch. Core sends the lowest version
-// whose fields the run uses, so an agent built for 4 serves a core still
-// sending 2 or 3, and an image whose agent predates 4 keeps grading every
-// run that places no student file.
-const ProtocolVersion = 4
+// FetchSubmissionInput.Answer, version 4 (ProtocolVersionPlacements) adds
+// FetchSubmissionInput.Placements, and version 5 (ProtocolVersionFiles)
+// adds CollectFilesActivity and PlaceFilesActivity. An input carrying a
+// field below the version that introduced it, or one of those activities
+// sent below 5, is a mismatch. Core sends the lowest version whose fields
+// and activities the run uses, so an agent built for 5 serves a core still
+// sending 2 to 4, and an image whose agent predates 5 keeps grading every
+// run that neither collects nor places files.
+const ProtocolVersion = 5
 
 // MinProtocolVersion is the oldest protocol the agent still serves. Core
 // sends it for a run that uses no field of a later version.
@@ -48,6 +55,13 @@ const ProtocolVersionObjects = 3
 // FetchSubmissionInput.Placements. Core sends it for a run that places
 // student files.
 const ProtocolVersionPlacements = 4
+
+// ProtocolVersionFiles is the version that introduced CollectFilesActivity
+// and PlaceFilesActivity. Core sends it on every activity of a run that
+// schedules either, the fetch included, so an agent that predates 5 fails
+// the run at the readiness handshake rather than at the first of those
+// activities, which such an agent has not registered.
+const ProtocolVersionFiles = 5
 
 // ProtocolMismatchErrorType is the Temporal ApplicationError type the
 // agent uses for version-skew failures. Core treats it as terminal for
@@ -68,6 +82,17 @@ const ProtocolMismatchErrorType = "GhostProtocolMismatch"
 // activity error (see PlacementSpec).
 const StagingInvalidErrorType = "GhostStagingInvalid"
 
+// FilesInvalidErrorType is the Temporal ApplicationError type the agent
+// uses when a CollectFilesInput or a PlaceFilesInput cannot be carried out
+// and a rerun cannot fix it: a path FilePathValid refuses, a bound out of
+// range, two placement targets that are equal or nest, a target that would
+// replace a protected path, an object whose content does not match its
+// declared size or SHA-256, or a workspace entry in a target's way that the
+// agent is not permitted to remove. Core fails the stage the activity
+// serves and does not retry. A missing object key, a storage failure, and a
+// file that changes while it is collected are plain, retryable errors.
+const FilesInvalidErrorType = "GhostFilesInvalid"
+
 // Activity names the agent registers on its per-run task queue and the
 // PipelineRunWorkflow schedules by name.
 const (
@@ -80,6 +105,13 @@ const (
 	// a single (stage, scenario) pair, never a batch (RFD 0015 Decision
 	// 1: per-exec command granularity).
 	RunExecActivity = "ghost-run-exec"
+	// CollectFilesActivity uploads regular files of the workspace under the
+	// run's storage prefix and returns their manifest (CollectFilesInput).
+	// It needs ProtocolVersionFiles.
+	CollectFilesActivity = "ghost-collect-files"
+	// PlaceFilesActivity writes stored objects to workspace paths between
+	// two exec activities (PlaceFilesInput). It needs ProtocolVersionFiles.
+	PlaceFilesActivity = "ghost-place-files"
 )
 
 // Agent boot configuration environment variables, injected by the
@@ -381,4 +413,157 @@ const (
 // ever parses it back.
 func URIFor(bucket, key string) string {
 	return "s3://" + bucket + "/" + key
+}
+
+// Bounds of the files activities. The agent enforces each of them whatever
+// an input says.
+const (
+	// FilesMaxCount bounds CollectFilesInput.MaxFiles and the number of
+	// PlaceFilesInput.Files.
+	FilesMaxCount = 1024
+	// FilesMaxBytes bounds CollectFilesInput.MaxTotalBytes and the summed
+	// sizes of PlaceFilesInput.Files.
+	FilesMaxBytes = 16 << 20
+	// FilePathMaxBytes bounds one path; FilePathValid refuses a longer one.
+	FilePathMaxBytes = 1024
+	// FilesMaxPathBytes bounds the summed byte lengths of the paths one
+	// collect result lists, or one place input targets. JSON writes a byte
+	// as at most a six-byte escape, so the paths of one payload stay well
+	// inside Temporal's payload limit.
+	FilesMaxPathBytes = 128 << 10
+)
+
+// CollectFilesInput asks the agent to upload regular files of the workspace
+// under the run's storage prefix and return their manifest. The agent walks
+// without following a symbolic link and lists only regular files whose path
+// FilePathValid accepts; any other entry, and a file or directory it cannot
+// open, is left out, which is not truncation. A file a bound leaves out marks
+// the result Truncated and the walk goes on, so a later file that fits is
+// still listed. A retry over the same workspace uploads the same bytes to the
+// same keys and returns the same result. README.md states the walk order.
+type CollectFilesInput struct {
+	ProtocolVersion int `json:"protocol_version"`
+	// Bucket and KeyPrefix name where content goes: a listed file within
+	// MaxFileBytes is uploaded to FileKey(KeyPrefix, its SHA-256) in Bucket.
+	Bucket    string `json:"bucket"`
+	KeyPrefix string `json:"key_prefix"`
+	// Paths are the workspace-relative files and directories to collect,
+	// each "." or a path FilePathValid accepts; empty collects the whole
+	// workspace. A path that does not exist, or is a symbolic link, adds
+	// nothing.
+	Paths []string `json:"paths,omitempty"`
+	// MaxFiles bounds the number of files listed, from 1 to FilesMaxCount.
+	MaxFiles int `json:"max_files"`
+	// MaxTotalBytes bounds the summed sizes of the files listed, uploaded or
+	// not, from 1 to FilesMaxBytes.
+	MaxTotalBytes int64 `json:"max_total_bytes"`
+	// MaxFileBytes bounds the size of a file that is uploaded, from 1 to
+	// MaxTotalBytes. A larger file that fits the other bounds is listed with
+	// its size and digest and is not uploaded.
+	MaxFileBytes int64 `json:"max_file_bytes"`
+}
+
+// CollectFilesResult is the manifest of one collect.
+type CollectFilesResult struct {
+	// Files are the listed files in byte-wise path order.
+	Files []CollectedFile `json:"files"`
+	// Truncated reports that a bound left out at least one regular file the
+	// walk reached with a path FilePathValid accepts, or that the walk
+	// stopped at the agent's limit on the directory entries one collect
+	// reads.
+	Truncated bool `json:"truncated"`
+}
+
+// CollectedFile is one listed file. Size and SHA256 (lower-case hex)
+// describe the whole content the agent read; the agent never lists part of
+// a file.
+type CollectedFile struct {
+	// Path is workspace-relative, and FilePathValid accepts it.
+	Path   string `json:"path"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+	// Uploaded reports that the content is stored at Key, which is
+	// FileKey(CollectFilesInput.KeyPrefix, SHA256). A file over
+	// CollectFilesInput.MaxFileBytes has Uploaded false and an empty Key.
+	Uploaded bool   `json:"uploaded"`
+	Key      string `json:"key,omitempty"`
+}
+
+// PlaceFilesInput asks the agent to write stored objects to workspace
+// paths, such as the files a prompt stage wrote, before the next exec
+// stage. The agent checks every target first, then downloads every object
+// into its staging area and checks its size and SHA-256, and writes only
+// when all of them pass; a refusal, a mismatch, or a missing key changes
+// nothing in the workspace. Each target is written as a new file with mode
+// 0644, so a symbolic link or a hard link at the target is replaced and
+// never written through, and anything else at the target or where a parent
+// directory must be is removed. A retry writes the same files.
+type PlaceFilesInput struct {
+	ProtocolVersion int `json:"protocol_version"`
+	// Files are written in list order: at most FilesMaxCount, with summed
+	// sizes of at most FilesMaxBytes and no two targets equal or nested.
+	Files []PlaceFileSpec `json:"files"`
+	// Protected are workspace-relative paths no target may replace. A target
+	// equal to one, inside one, or holding one below it is refused. The
+	// check compares paths and does not read the workspace, so it gives the
+	// same answer on a retry.
+	Protected []string `json:"protected,omitempty"`
+}
+
+// PlaceFileSpec is one stored object written to one workspace path. Size
+// and SHA256 (lower-case hex) are what the object must hold; the agent reads
+// at most Size plus one byte of it.
+type PlaceFileSpec struct {
+	Bucket string `json:"bucket"`
+	Key    string `json:"key"`
+	// TargetPath is workspace-relative, and FilePathValid accepts it.
+	TargetPath string `json:"target_path"`
+	Size       int64  `json:"size"`
+	SHA256     string `json:"sha256"`
+}
+
+// PlaceFilesResult counts the files and bytes a place wrote.
+type PlaceFilesResult struct {
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
+}
+
+// FileKey is the frozen storage key of collected content: the key prefix, a
+// slash, and the content's lower-case hex SHA-256. Equal contents share one
+// object, so a retried collect writes the same keys.
+func FileKey(keyPrefix, sha256 string) string {
+	return keyPrefix + "/" + sha256
+}
+
+// FilePathValid reports whether p is a workspace path the files activities
+// accept: 1 to FilePathMaxBytes bytes of valid UTF-8, relative, with names
+// separated by single slashes, each name 1 to 255 bytes and neither "." nor
+// "..", and no backslash or control character.
+func FilePathValid(p string) bool {
+	if p == "" || len(p) > FilePathMaxBytes || !utf8.ValidString(p) {
+		return false
+	}
+	if strings.ContainsFunc(p, func(r rune) bool { return r == '\\' || unicode.IsControl(r) }) {
+		return false
+	}
+	for name := range strings.SplitSeq(p, "/") {
+		if name == "" || name == "." || name == ".." || len(name) > 255 {
+			return false
+		}
+	}
+	return true
+}
+
+// SHA256Valid reports whether s is a SHA-256 digest in the form the files
+// activities use: 64 lower-case hex digits.
+func SHA256Valid(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := range len(s) {
+		if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }

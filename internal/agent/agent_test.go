@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -143,6 +144,21 @@ func (f *fakeStore) DownloadObject(_ context.Context, bucket, key string, dests 
 	return writeObject(bytes.NewReader(data), dests, mode)
 }
 
+func (f *fakeStore) OpenObject(_ context.Context, bucket, key string) (io.ReadCloser, error) {
+	f.mu.Lock()
+	data, ok := f.objects[bucket][key]
+	injected := f.objectErrOnce[bucket+"/"+key]
+	delete(f.objectErrOnce, bucket+"/"+key)
+	f.mu.Unlock()
+	if injected != nil {
+		return nil, injected
+	}
+	if !ok {
+		return nil, fmt.Errorf("agent: %s/%s: %w", bucket, key, ErrObjectNotFound)
+	}
+	return io.NopCloser(bytes.NewReader(data)), nil
+}
+
 func (f *fakeStore) upload(bucket, key string) ([]byte, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -169,7 +185,7 @@ func newTestConfig(t *testing.T) *Config {
 	}
 }
 
-// newActivityEnv registers both activities by their contract names on a
+// newActivityEnv registers every activity by its contract name on a
 // Temporal test activity environment.
 func newActivityEnv(t *testing.T, cfg *Config, store ObjectStore) *testsuite.TestActivityEnvironment {
 	t.Helper()
@@ -179,6 +195,8 @@ func newActivityEnv(t *testing.T, cfg *Config, store ObjectStore) *testsuite.Tes
 	acts := NewActivities(cfg, store)
 	env.RegisterActivityWithOptions(acts.FetchSubmission, activity.RegisterOptions{Name: contract.FetchSubmissionActivity})
 	env.RegisterActivityWithOptions(acts.RunExec, activity.RegisterOptions{Name: contract.RunExecActivity})
+	env.RegisterActivityWithOptions(acts.CollectFiles, activity.RegisterOptions{Name: contract.CollectFilesActivity})
+	env.RegisterActivityWithOptions(acts.PlaceFiles, activity.RegisterOptions{Name: contract.PlaceFilesActivity})
 	return env
 }
 

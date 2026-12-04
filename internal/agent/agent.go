@@ -24,8 +24,8 @@ import (
 const agentMemoryLimit = 192 << 20
 
 // Run connects to Temporal, joins the per-run task queue and serves the
-// two contract activities until interrupted (SIGTERM/SIGINT drain the
-// worker gracefully). The agent runs under a Go soft memory limit of
+// contract activities until interrupted (SIGTERM/SIGINT drain the worker
+// gracefully). The agent runs under a Go soft memory limit of
 // agentMemoryLimit unless GOMEMLIMIT is set, so its own heap stays inside
 // the headroom core adds to the container cap for it; a larger heap would
 // let the agent's garbage collector defer collection until the cap, where
@@ -131,6 +131,8 @@ func Run(cfg *Config) error {
 	acts := NewActivities(cfg, store)
 	w.RegisterActivityWithOptions(acts.FetchSubmission, activity.RegisterOptions{Name: contract.FetchSubmissionActivity})
 	w.RegisterActivityWithOptions(acts.RunExec, activity.RegisterOptions{Name: contract.RunExecActivity})
+	w.RegisterActivityWithOptions(acts.CollectFiles, activity.RegisterOptions{Name: contract.CollectFilesActivity})
+	w.RegisterActivityWithOptions(acts.PlaceFiles, activity.RegisterOptions{Name: contract.PlaceFilesActivity})
 
 	if err := w.Run(worker.InterruptCh()); err != nil {
 		return fmt.Errorf("agent: worker stopped: %w", err)

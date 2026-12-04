@@ -42,8 +42,8 @@ var heartbeatInterval = 10 * time.Second
 // every starvation event into a log line instead of silence.
 const heartbeatTickDelayWarn = 3 * time.Second
 
-// Activities implements the two contract activities the agent registers
-// on its per-run task queue.
+// Activities implements the contract activities the agent registers on its
+// per-run task queue.
 type Activities struct {
 	cfg   *Config
 	store ObjectStore
