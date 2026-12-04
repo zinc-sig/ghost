@@ -362,7 +362,7 @@ func lstatBeneath(root, rel string) (uint32, error) {
 	if err := unix.Fstatat(dirfd, parts[len(parts)-1], &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return 0, err
 	}
-	return st.Mode & unix.S_IFMT, nil
+	return uint32(st.Mode) & unix.S_IFMT, nil
 }
 
 // PlaceFiles writes stored objects to workspace paths (contract:

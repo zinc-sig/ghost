@@ -80,12 +80,12 @@ as one file.
 (`ProtocolVersionFiles`); an input below it is a protocol mismatch. They
 serve a prompt stage that runs in a container: core's tools read a stored
 copy of the workspace, and the files the model wrote are placed back before
-the next exec stage. Neither activity runs a command. Both run after the
-orphan sweep of the exec before them, so no student process changes the
-workspace while they work, but both treat everything a command left there
-as hostile: every path is opened beneath the workspace root one component
-at a time without following a symbolic link (`walkBeneath`,
-`openBeneath`). An input the agent cannot carry out fails with the
+the next exec stage. Neither activity runs a command. Core must not
+schedule either while an exec of the run is running; the orphan sweep after
+each exec then leaves no student process that could change the workspace
+while they work. Both still treat everything a command left there as
+hostile: every path is opened beneath the workspace root one component at
+a time without following a symbolic link (`walkBeneath`, `openBeneath`). An input the agent cannot carry out fails with the
 non-retryable `GhostFilesInvalid`; a missing object key and a storage
 failure are plain errors core may retry.
 
