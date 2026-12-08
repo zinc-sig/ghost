@@ -164,8 +164,14 @@ func diffCommand(cmd *cobra.Command, args []string) error {
 
 	// Build diff command config
 	config := &runner.Config{
-		Command:    "diff",
-		Args:       diffArgs,
+		Command: "diff",
+		Args:    diffArgs,
+		// GNU diffutils 3.12 does not apply --ignore-trailing-space (-Z)
+		// under a UTF-8 locale, and musl's default locale on Alpine is UTF-8.
+		// In the C locale diff compares bytes, so -Z works on every image;
+		// -b and -w then treat only ASCII white space as white space, and -i
+		// folds only ASCII letters.
+		Env:        []string{"LC_ALL=C"},
 		InputFile:  "/dev/null", // diff doesn't need stdin
 		OutputFile: actualOutputFile,
 		StderrFile: actualStderrFile,
