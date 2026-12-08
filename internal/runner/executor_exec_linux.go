@@ -107,7 +107,7 @@ func ExecuteExec(config *Config) error {
 	argv := append([]string{config.Command}, config.Args...)
 
 	// Replace the current process
-	return syscall.Exec(cmdPath, argv, os.Environ())
+	return syscall.Exec(cmdPath, argv, mergeEnv(os.Environ(), config.Env))
 }
 
 // dup3 wraps the dup3 syscall. With flags=0 it behaves like dup2.
