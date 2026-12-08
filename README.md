@@ -160,7 +160,7 @@ Ghost outputs structured JSON to stdout:
   "stderr": "stderr.txt",
   "exit_code": 0,
   "execution_time": 12,
-  "score": 100
+  "score": "100"
 }
 ```
 

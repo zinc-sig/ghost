@@ -320,7 +320,7 @@ Example retry sequence with defaults:
 |-------|------|--------------|
 | `expected` | string | Only in diff command output |
 | `timeout` | integer | When `--timeout` flag is used (milliseconds) |
-| `score` | number | When `--score` flag is used (exit code 0); preserves decimals, e.g. `95.5` |
+| `score` | string | When `--score` flag is used. A decimal number written as a JSON string, for example `"95.5"`, so no digits are lost: the given score if the command exits with 0, otherwise `"0"` |
 | `context` | object/any | When context is provided via any method |
 | `webhook_sent` | boolean | When webhook is configured |
 | `webhook_error` | string | When webhook fails (empty on success) |
