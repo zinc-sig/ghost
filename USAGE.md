@@ -597,7 +597,7 @@ done
   "exit_code": 0,                         // -1 for timeout
   "execution_time": 125,                  // Milliseconds
   "timeout": 30000,                       // Only if --timeout used
-  "score": 85,                            // Only if --score used
+  "score": "85",                          // Only if --score used
   "context": {                            // Only if context provided
     "user_id": 123,
     "test_case": "integration_01"
@@ -619,7 +619,7 @@ done
   "stderr": "errors.txt",
   "exit_code": 1,                        // 0 = identical, 1 = different
   "execution_time": 8,
-  "score": 0                              // 0 because files differ
+  "score": "0"                            // 0 because files differ
 }
 ```
 

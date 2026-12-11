@@ -118,11 +118,11 @@ test-integration: build
         echo "✓ Test 2 passed" || echo "✗ Test 2 failed"; \
         \
         echo "Test 3: Score on success"; \
-        ./bin/ghost run -i /tmp/input.txt -o /tmp/out.txt -e /tmp/err.txt --score 100 -- true | jq -e ".score == 100" > /dev/null && \
+        ./bin/ghost run -i /tmp/input.txt -o /tmp/out.txt -e /tmp/err.txt --score 100 -- true | jq -e ".score == \"100\"" > /dev/null && \
         echo "✓ Test 3 passed" || echo "✗ Test 3 failed"; \
         \
         echo "Test 4: Score on failure"; \
-        ./bin/ghost run -i /tmp/input.txt -o /tmp/out.txt -e /tmp/err.txt --score 100 -- false | jq -e ".score == 0" > /dev/null && \
+        ./bin/ghost run -i /tmp/input.txt -o /tmp/out.txt -e /tmp/err.txt --score 100 -- false | jq -e ".score == \"0\"" > /dev/null && \
         echo "✓ Test 4 passed" || echo "✗ Test 4 failed"; \
         \
         rm -f /tmp/input.txt /tmp/out.txt /tmp/err.txt'

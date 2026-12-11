@@ -73,6 +73,13 @@ Common diff flags for grading:
 - `--ignore-all-space` or `-w`: Ignore all white space
 - `--ignore-blank-lines` or `-B`: Ignore blank line changes
 
+ghost runs `diff` with `LC_ALL=C`, whatever locale the image sets. GNU
+diffutils 3.12 does not apply `-Z` under a UTF-8 locale, and musl's default
+locale on Alpine is UTF-8, so the C locale is what makes the result the same
+on every image. In the C locale `-b` and `-w` treat only ASCII white space as
+white space, and `-i` folds only ASCII letters. Other bytes, such as UTF-8
+text, are compared exactly.
+
 ### Context Configuration Flags
 
 | Flag | Description | Example |
@@ -320,7 +327,7 @@ Example retry sequence with defaults:
 |-------|------|--------------|
 | `expected` | string | Only in diff command output |
 | `timeout` | integer | When `--timeout` flag is used (milliseconds) |
-| `score` | number | When `--score` flag is used (exit code 0); preserves decimals, e.g. `95.5` |
+| `score` | string | When `--score` flag is used. A decimal number written as a JSON string, for example `"95.5"`, so no digits are lost: the given score if the command exits with 0, otherwise `"0"` |
 | `context` | object/any | When context is provided via any method |
 | `webhook_sent` | boolean | When webhook is configured |
 | `webhook_error` | string | When webhook fails (empty on success) |

@@ -92,6 +92,9 @@ func Supervise(config *Config) error {
 	} else {
 		cmd = exec.Command(config.Command, config.Args...)
 	}
+	if len(config.Env) > 0 {
+		cmd.Env = mergeEnv(os.Environ(), config.Env)
+	}
 	cmd.Stdin = inputFile
 	cmd.Stdout = newCappedWriter(outFile, budget)
 	cmd.Stderr = newCappedWriter(errFile, budget)

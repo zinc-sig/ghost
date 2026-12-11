@@ -75,6 +75,19 @@ func TestSuperviseHappyPath(t *testing.T) {
 	assertFileContains(t, cfg.OutputFile, "hello\n")
 }
 
+// TestSuperviseAppliesEnv asserts that a supervised child sees the value from
+// Config.Env in place of the value ghost inherited.
+func TestSuperviseAppliesEnv(t *testing.T) {
+	t.Setenv("LC_ALL", "C.UTF-8")
+	dir := t.TempDir()
+	cfg := superviseConfig(dir, "sh", "-c", `printf '%s' "$LC_ALL"`)
+	cfg.Env = []string{"LC_ALL=C"}
+	if err := Supervise(cfg); err != nil {
+		t.Fatalf("Supervise: %v", err)
+	}
+	assertFileContains(t, cfg.OutputFile, "C")
+}
+
 // TestSuperviseFilePermissions locks the 0600 hardening: the result, stdout and
 // stderr files must not be world/group-writable. The forge-proof channel is the
 // stdout frame, but the at-rest artifacts should still be owner-only.

@@ -518,3 +518,43 @@ func TestDiffCommandWithFlags(t *testing.T) {
 func stringPtr(s string) *string {
 	return &s
 }
+
+// TestDiffCommandRunsInCLocale asserts that ghost runs diff with LC_ALL=C when
+// its own locale is UTF-8. GNU diffutils 3.12 ignores -Z under a UTF-8 locale,
+// so a diff that inherited the locale would fail trailing-space comparisons. A
+// stub diff on PATH records the locale it receives, so the result does not
+// depend on the diffutils version installed on the test host.
+func TestDiffCommandRunsInCLocale(t *testing.T) {
+	stubDir := t.TempDir()
+	stub := "#!/bin/sh\nprintf '%s' \"$LC_ALL\"\n"
+	if err := os.WriteFile(filepath.Join(stubDir, "diff"), []byte(stub), 0755); err != nil {
+		t.Fatalf("write stub diff: %v", err)
+	}
+	t.Setenv("PATH", stubDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("LC_ALL", "C.UTF-8")
+
+	tmpDir := t.TempDir()
+	diffInputFile = filepath.Join(tmpDir, "input.txt")
+	diffExpectedFile = filepath.Join(tmpDir, "expected.txt")
+	diffOutputFile = filepath.Join(tmpDir, "diff_output.txt")
+	diffStderrFile = filepath.Join(tmpDir, "diff_stderr.txt")
+	diffFlags = "-Z"
+	diffCommonFlags.ScoreSet = false
+	diffCommonFlags.Score = ""
+	_ = os.WriteFile(diffInputFile, []byte("test  \n"), 0644)
+	_ = os.WriteFile(diffExpectedFile, []byte("test\n"), 0644)
+
+	if _, err := captureOutput(func() error {
+		return diffCommand(diffCmd, []string{})
+	}); err != nil {
+		t.Fatalf("diffCommand returned error: %v", err)
+	}
+
+	got, err := os.ReadFile(diffOutputFile)
+	if err != nil {
+		t.Fatalf("read diff output: %v", err)
+	}
+	if string(got) != "C" {
+		t.Errorf("diff ran with LC_ALL = %q, want %q", got, "C")
+	}
+}
