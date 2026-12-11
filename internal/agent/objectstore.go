@@ -84,8 +84,7 @@ func (s *minioStore) UploadFile(ctx context.Context, bucket, key, path string) e
 	}
 	defer func() { _ = f.Close() }()
 
-	// Size is known for regular files; for anything else (e.g. /dev/null
-	// as stdin) fall back to streaming with unknown size.
+	// Size is known for a regular file; anything else streams with unknown size.
 	size := int64(-1)
 	if st, err := f.Stat(); err == nil && st.Mode().IsRegular() {
 		size = st.Size()

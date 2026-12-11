@@ -560,7 +560,10 @@ func (a *Activities) RunExec(ctx context.Context, in contract.RunExecInput) (con
 	// run would expose it to same-UID student code under /tmp.
 	defer func() { _ = os.RemoveAll(sessionDir) }()
 
-	// Stdin: inline content > workspace path > /dev/null.
+	// Stdin: inline content > stdin path > /dev/null. A provided stdin is
+	// staged as a regular file in the session: the child takes it as its
+	// standard input, ghost exec lets the command read that one file under
+	// Landlock so it can reopen /dev/stdin, and the upload reads the copy.
 	stdinPath := os.DevNull
 	stdinProvided := false
 	switch {
@@ -572,8 +575,8 @@ func (a *Activities) RunExec(ctx context.Context, in contract.RunExecInput) (con
 		stdinProvided = true
 	case spec.StdinPath != nil:
 		p := *spec.StdinPath
-		stdinPath, err = stageStdinPath(a.cfg.Workdir, p, filepath.Join(sessionDir, "stdin"))
-		if err != nil {
+		stdinPath = filepath.Join(sessionDir, "stdin")
+		if err := stageStdinPath(a.cfg.Workdir, p, stdinPath); err != nil {
 			return failExec(stdinErrorKind(a.cfg.Workdir, p, err), fmt.Errorf("stdin path %q: %w", p, err))
 		}
 		stdinProvided = true
