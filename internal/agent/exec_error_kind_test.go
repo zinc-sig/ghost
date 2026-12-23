@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/zinc-sig/ghost/internal/agent/contract"
+	"github.com/zinc-sig/ghost/internal/filetree"
 )
 
 // TestRunExec_ErrorKind pins how RunExec classifies the failures it reports
@@ -166,7 +167,7 @@ func TestStdinErrorKind(t *testing.T) {
 		want contract.ErrorKind
 	}{
 		{"a refusal in the workspace", "input.txt",
-			fmt.Errorf("%w: input.txt is a symbolic link", errWorkspacePathRefused), contract.ErrorKindCommand},
+			fmt.Errorf("%w: input.txt is a symbolic link", filetree.ErrRefused), contract.ErrorKindCommand},
 		{"a path escaping the workspace", "../input.txt", errors.New("escapes the workspace"), contract.ErrorKindCommand},
 		{"a missing staging session", "input.txt",
 			fmt.Errorf("failed to stage stdin: %w", &fs.PathError{Op: "open", Path: staged, Err: syscall.ENOENT}), contract.ErrorKindInfra},

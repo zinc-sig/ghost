@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/zinc-sig/ghost/internal/agent/contract"
+	"github.com/zinc-sig/ghost/internal/filetree"
 	"github.com/zinc-sig/ghost/internal/sandbox"
 )
 
@@ -227,15 +228,15 @@ func TestDefaultStagingDir(t *testing.T) {
 }
 
 // TestStagingRefusalErrorsAreCommandCaused asserts that a refused stdin
-// path or workdir wraps errWorkspacePathRefused, the sentinel that marks
+// path or workdir wraps filetree.ErrRefused, the sentinel that marks
 // the failure as caused by the command.
 func TestStagingRefusalErrorsAreCommandCaused(t *testing.T) {
 	root := t.TempDir()
 	mustSymlink(t, t.TempDir(), filepath.Join(root, "link"))
-	if _, err := openBeneath(root, "link/input.txt"); !errors.Is(err, errWorkspacePathRefused) {
-		t.Errorf("openBeneath through a symlinked directory = %v, want errWorkspacePathRefused", err)
+	if _, err := filetree.OpenFile(root, "link/input.txt"); !errors.Is(err, filetree.ErrRefused) {
+		t.Errorf("filetree.OpenFile through a symlinked directory = %v, want filetree.ErrRefused", err)
 	}
-	if err := mkdirBeneath(root, "link/stage", 0o755); !errors.Is(err, errWorkspacePathRefused) {
-		t.Errorf("mkdirBeneath through a symlinked directory = %v, want errWorkspacePathRefused", err)
+	if err := mkdirBeneath(root, "link/stage", 0o755); !errors.Is(err, filetree.ErrRefused) {
+		t.Errorf("mkdirBeneath through a symlinked directory = %v, want filetree.ErrRefused", err)
 	}
 }

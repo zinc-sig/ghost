@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -20,16 +19,13 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/zinc-sig/ghost/internal/agent/contract"
+	"github.com/zinc-sig/ghost/internal/filetree"
 )
 
 // collectMaxEntries bounds the directory entries one collect reads, so a
 // directory a command filled with entries cannot exhaust the agent's memory.
 // A walk that reaches it stops and marks the result truncated.
 var collectMaxEntries = 1 << 16
-
-// readDirBatch is the number of entries a walk reads from a directory at a
-// time.
-const readDirBatch = 1024
 
 // filesInvalid is the non-retryable failure of a files activity: an input
 // the agent cannot carry out and a rerun cannot fix.
@@ -84,15 +80,25 @@ func (a *Activities) CollectFiles(ctx context.Context, in contract.CollectFilesI
 		ctx:      ctx,
 		store:    a.store,
 		in:       in,
-		root:     absRoot,
 		session:  session,
 		uploaded: map[string]bool{},
 		res:      contract.CollectFilesResult{Files: []contract.CollectedFile{}},
 	}
+	w := &filetree.Walker{
+		Root:       absRoot,
+		MaxEntries: collectMaxEntries,
+		// A refused directory path holds only refused paths: every rule
+		// FilePathValid applies to a path also holds for its prefix.
+		Accept: contract.FilePathValid,
+		Visit:  c.file,
+	}
 	for _, rel := range roots {
-		if err := c.collect(rel); err != nil {
+		if err := w.Walk(ctx, rel); err != nil {
 			return contract.CollectFilesResult{}, err
 		}
+	}
+	if w.Stopped() {
+		c.res.Truncated = true
 	}
 	slices.SortFunc(c.res.Files, func(x, y contract.CollectedFile) int { return cmp.Compare(x.Path, y.Path) })
 	return c.res, nil
@@ -153,145 +159,23 @@ type collector struct {
 	ctx     context.Context
 	store   ObjectStore
 	in      contract.CollectFilesInput
-	root    string
 	session string
 	// uploaded holds the keys this collect stored, so equal contents are
 	// uploaded once.
-	uploaded map[string]bool
-	// entries counts the directory entries read, against collectMaxEntries.
-	entries int
-	// stopped is set when the walk reached collectMaxEntries.
-	stopped   bool
+	uploaded  map[string]bool
 	total     int64
 	pathBytes int
 	res       contract.CollectFilesResult
 }
 
-// collect walks one workspace-relative path: the whole workspace for the
-// empty string, otherwise a directory or a regular file. A path that does
-// not exist, that the agent cannot reach, or that is a symbolic link or any
-// other type, adds nothing.
-func (c *collector) collect(rel string) error {
-	if rel == "" {
-		return c.walkDir("")
-	}
-	mode, err := lstatBeneath(c.root, rel)
-	if err != nil {
-		if skippable(err) {
-			return nil
-		}
-		return fmt.Errorf("failed to inspect %s: %w", rel, err)
-	}
-	switch mode {
-	case unix.S_IFDIR:
-		return c.walkDir(rel)
-	case unix.S_IFREG:
-		return c.file(rel)
-	}
-	return nil
-}
-
-// walkDir lists the directory rel, then visits its entries in byte-wise
-// name order: a directory is walked and a regular file collected, and every
-// other entry, or one whose path FilePathValid refuses, is left out. The
-// directory is closed before its entries are visited, so the walk holds one
-// descriptor at a time.
-func (c *collector) walkDir(rel string) error {
-	if c.stopped {
-		return nil
-	}
-	entries, err := c.readDir(rel)
-	if err != nil {
-		if skippable(err) {
-			return nil
-		}
-		return err
-	}
-	slices.SortFunc(entries, func(x, y fs.DirEntry) int { return cmp.Compare(x.Name(), y.Name()) })
-	for _, e := range entries {
-		if err := c.ctx.Err(); err != nil {
-			return err
-		}
-		child := e.Name()
-		if rel != "" {
-			child = rel + "/" + child
-		}
-		// A refused directory path holds only refused paths: every rule
-		// FilePathValid applies to a path also holds for its prefix.
-		if !contract.FilePathValid(child) {
-			continue
-		}
-		switch {
-		case e.Type().IsDir():
-			err = c.walkDir(child)
-		case e.Type().IsRegular():
-			err = c.file(child)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// readDir reads the entries of the directory rel, opened beneath the root
-// without following a symbolic link, until collectMaxEntries entries were
-// read in this collect. An entry left once the limit is reached stops the
-// walk and marks the result truncated.
-func (c *collector) readDir(rel string) ([]fs.DirEntry, error) {
-	var parts []string
-	if rel != "" {
-		parts = strings.Split(rel, "/")
-	}
-	dirfd, err := walkBeneath(c.root, parts, false, 0, errWorkspacePathRefused)
-	if err != nil {
-		return nil, err
-	}
-	dir := os.NewFile(uintptr(dirfd), filepath.Join(c.root, rel))
-	defer func() { _ = dir.Close() }()
-	var entries []fs.DirEntry
-	for {
-		n := collectMaxEntries - c.entries
-		if n <= 0 {
-			if more, _ := dir.ReadDir(1); len(more) > 0 {
-				c.res.Truncated = true
-				c.stopped = true
-			}
-			return entries, nil
-		}
-		batch, err := dir.ReadDir(min(n, readDirBatch))
-		c.entries += len(batch)
-		entries = append(entries, batch...)
-		if errors.Is(err, io.EOF) {
-			return entries, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("failed to read directory %s: %w", rel, err)
-		}
-	}
-}
-
-// file collects the regular file rel. It decides from the size the open
-// file reports whether the file fits the bounds, reads at most that size
+// file collects the regular file rel, open in f. It decides from size, what
+// the file held when it was opened, whether the file fits the bounds, reads at most that size
 // plus one byte, and fails with a plain error when the file holds a
 // different number of bytes, so the manifest never describes part of a file.
 // A file within MaxFileBytes is copied into the staging session while it is
 // hashed, and the copy is uploaded, so the stored bytes are the bytes the
 // digest names.
-func (c *collector) file(rel string) (err error) {
-	f, err := openBeneath(c.root, rel)
-	if err != nil {
-		if skippable(err) {
-			return nil
-		}
-		return fmt.Errorf("failed to open %s: %w", rel, err)
-	}
-	defer func() { _ = f.Close() }()
-	st, err := f.Stat()
-	if err != nil {
-		return fmt.Errorf("failed to stat %s: %w", rel, err)
-	}
-	size := st.Size()
+func (c *collector) file(rel string, f *os.File, size int64) (err error) {
 	if len(c.res.Files) >= c.in.MaxFiles || size > c.in.MaxTotalBytes-c.total ||
 		c.pathBytes+len(rel) > contract.FilesMaxPathBytes {
 		c.res.Truncated = true
@@ -340,33 +224,6 @@ func (c *collector) file(rel string) (err error) {
 	c.pathBytes += len(rel)
 	activity.RecordHeartbeat(c.ctx)
 	return nil
-}
-
-// skippable reports whether a failure to open a workspace path means the
-// path is left out of a collect: it does not exist, or what is there is not
-// what the walk opens (a symbolic link, a file where a directory belongs, a
-// FIFO, or a mode the agent cannot read through).
-func skippable(err error) bool {
-	return errors.Is(err, errWorkspacePathRefused) || errors.Is(err, fs.ErrNotExist)
-}
-
-// lstatBeneath returns the file type of rel, a path FilePathValid accepts,
-// without following a symbolic link in any component. A refusal wraps
-// errWorkspacePathRefused, so a path the agent cannot reach, such as one in
-// a directory it may list and not search, is left out like the walk leaves
-// it out.
-func lstatBeneath(root, rel string) (uint32, error) {
-	parts := strings.Split(rel, "/")
-	dirfd, err := walkBeneath(root, parts[:len(parts)-1], false, 0, errWorkspacePathRefused)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = unix.Close(dirfd) }()
-	var st unix.Stat_t
-	if err := unix.Fstatat(dirfd, parts[len(parts)-1], &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return 0, pathError(errWorkspacePathRefused, rel, "the path", err)
-	}
-	return uint32(st.Mode) & unix.S_IFMT, nil
 }
 
 // PlaceFiles writes stored objects to workspace paths (contract:

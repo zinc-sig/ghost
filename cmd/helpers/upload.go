@@ -3,11 +3,15 @@ package helpers
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/zinc-sig/ghost/cmd/config"
 	contextparser "github.com/zinc-sig/ghost/internal/context"
+	"github.com/zinc-sig/ghost/internal/filetree"
 	"github.com/zinc-sig/ghost/internal/upload"
 )
 
@@ -38,7 +42,8 @@ func BuildUploadConfig(cfg *config.UploadConfig) (map[string]any, error) {
 // parseUploadEnv and toLowerSnakeCase are no longer needed - using ParseEnvWithPrefix
 
 // ParseUploadFiles parses the upload files list and returns a map of local to remote paths
-// Format: local[:remote] where remote is optional (defaults to local path)
+// Format: local[:remote] where remote is optional (defaults to local path).
+// A local path can name a file or a directory.
 func ParseUploadFiles(files []string) (map[string]string, error) {
 	result := make(map[string]string)
 
@@ -78,7 +83,7 @@ func ParseUploadFiles(files []string) (map[string]string, error) {
 	return result, nil
 }
 
-// ValidateUploadFiles checks if all specified files exist
+// ValidateUploadFiles checks if all specified files and directories exist
 func ValidateUploadFiles(files map[string]string) error {
 	for localPath := range files {
 		if _, err := os.Stat(localPath); err != nil {
@@ -119,7 +124,8 @@ func SetupUploadProvider(cfg *config.UploadConfig, dryRun bool) (upload.Provider
 
 // HandleUploads uploads files using the provider
 // files: map of standard output/error files (local -> remote)
-// additionalFiles: map of additional files to upload (local -> remote)
+// additionalFiles: map of additional files and directories to upload
+// (local -> remote); a directory is uploaded with everything below it
 func HandleUploads(provider upload.Provider, files map[string]string, additionalFiles map[string]string, verbose bool, dryRun bool) error {
 	if provider == nil {
 		return nil
@@ -145,26 +151,92 @@ func HandleUploads(provider upload.Provider, files map[string]string, additional
 		}
 		// Then show additional files
 		for localPath, remotePath := range additionalFiles {
-			fmt.Fprintf(os.Stderr, "  %s → %s (additional)\n", localPath, remotePath)
+			kind := "additional"
+			if info, err := os.Stat(localPath); err == nil && info.IsDir() {
+				kind = "additional folder"
+			}
+			fmt.Fprintf(os.Stderr, "  %s → %s (%s)\n", localPath, remotePath, kind)
 		}
 		return nil
 	}
 
 	ctx := context.Background()
 	for localPath, remotePath := range allFiles {
-		reader, err := os.Open(localPath)
+		info, err := os.Stat(localPath)
 		if err != nil {
 			return fmt.Errorf("failed to open %s for upload: %w", localPath, err)
 		}
-		defer func() { _ = reader.Close() }()
-
-		if err := provider.Upload(ctx, reader, remotePath); err != nil {
-			return fmt.Errorf("failed to upload to %s: %w", remotePath, err)
+		if info.IsDir() {
+			err = uploadDir(ctx, provider, localPath, remotePath, verbose)
+		} else {
+			err = uploadFile(ctx, provider, localPath, remotePath, verbose)
 		}
-
-		if verbose {
-			fmt.Fprintf(os.Stderr, "✓ Uploaded to: %s\n", remotePath)
+		if err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// uploadFile uploads the file at localPath to remotePath.
+func uploadFile(ctx context.Context, provider upload.Provider, localPath, remotePath string, verbose bool) error {
+	f, err := os.Open(localPath)
+	if err != nil {
+		return fmt.Errorf("failed to open %s for upload: %w", localPath, err)
+	}
+	defer func() { _ = f.Close() }()
+	return uploadReader(ctx, provider, f, remotePath, verbose)
+}
+
+// uploadReader uploads what r holds to remotePath.
+func uploadReader(ctx context.Context, provider upload.Provider, r io.Reader, remotePath string, verbose bool) error {
+	if err := provider.Upload(ctx, r, remotePath); err != nil {
+		return fmt.Errorf("failed to upload to %s: %w", remotePath, err)
+	}
+	if verbose {
+		fmt.Fprintf(os.Stderr, "✓ Uploaded to: %s\n", remotePath)
+	}
+	return nil
+}
+
+// uploadDir uploads every regular file below the directory localPath to its
+// path in the directory, under remotePath. The command that ran can have
+// written the directory, so no symbolic link is followed, localPath itself
+// included: links and special files are left out and counted on stderr, and
+// a file or directory that cannot be opened fails the upload.
+func uploadDir(ctx context.Context, provider upload.Provider, localPath, remotePath string, verbose bool) error {
+	// The walk starts at the parent, so localPath is opened below it without
+	// following a link. ".", ".." and "/" name no entry of a parent.
+	clean := filepath.Clean(localPath)
+	root, start := filepath.Dir(clean), filepath.Base(clean)
+	if start == "." || start == ".." || start == string(filepath.Separator) {
+		root, start = clean, ""
+	}
+	if start != "" {
+		if info, err := os.Lstat(clean); err == nil && !info.IsDir() {
+			return fmt.Errorf("failed to upload %s: it is a symbolic link to a directory", localPath)
+		}
+	}
+	leftOut := 0
+	w := &filetree.Walker{
+		Root: root,
+		Visit: func(rel string, f *os.File, _ int64) error {
+			below := strings.TrimPrefix(strings.TrimPrefix(rel, start), "/")
+			return uploadReader(ctx, provider, f, path.Join(remotePath, below), verbose)
+		},
+		LeftOut: func(rel string, err error) error {
+			if err != nil {
+				return fmt.Errorf("failed to upload %s: %w", filepath.Join(root, rel), err)
+			}
+			leftOut++
+			return nil
+		},
+	}
+	if err := w.Walk(ctx, start); err != nil {
+		return err
+	}
+	if leftOut > 0 {
+		fmt.Fprintf(os.Stderr, "Left out of the upload of %s: %d symbolic links or special files\n", localPath, leftOut)
 	}
 	return nil
 }

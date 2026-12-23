@@ -8,11 +8,12 @@ import (
 	"strings"
 
 	"github.com/zinc-sig/ghost/internal/agent/contract"
+	"github.com/zinc-sig/ghost/internal/filetree"
 )
 
 // refusedErrorKind returns ErrorKindCommand for an error that wraps one of
 // the sentinels the agent puts on a failure the run's commands cause
-// (errCaptureRefused, errWorkspacePathRefused), and ErrorKindInfra for any
+// (errCaptureRefused, filetree.ErrRefused), and ErrorKindInfra for any
 // other. Those sentinels cover every shape a command can leave at a path the
 // agent opens: a symbolic link, a directory, a FIFO, a file where a
 // directory belongs, or a mode the agent cannot write through. What is left
@@ -20,7 +21,7 @@ import (
 // gone missing; the staging area is outside every path a command may
 // write, so nothing there is the command's doing.
 func refusedErrorKind(err error) contract.ErrorKind {
-	if errors.Is(err, errCaptureRefused) || errors.Is(err, errWorkspacePathRefused) {
+	if errors.Is(err, errCaptureRefused) || errors.Is(err, filetree.ErrRefused) {
 		return contract.ErrorKindCommand
 	}
 	return contract.ErrorKindInfra
