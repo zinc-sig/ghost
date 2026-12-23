@@ -28,8 +28,13 @@ const (
 )
 
 type Config struct {
-	Command            string
-	Args               []string
+	Command string
+	Args    []string
+	// Env holds KEY=value entries for the command's environment. An entry
+	// replaces the inherited variable of the same name, and the rest of
+	// ghost's environment is inherited. Execute, ExecuteExec, and Supervise
+	// all apply it.
+	Env                []string
 	InputFile          string
 	OutputFile         string
 	StderrFile         string
@@ -64,8 +69,8 @@ type Result struct {
 //
 // OWNERSHIP CAVEAT: a process may fchmod only a file it owns (absent CAP_FOWNER).
 // In the sandbox the driver's init step pre-creates /output/{stdout,stderr,
-// .heartbeat,.result} as ROOT-owned 0666 while ghost runs as a NON-root uid, so
-// fchmod there returns EPERM. Tightening a root-owned file is core's job, not
+// .result} as ROOT-owned 0666 while ghost runs as a NON-root uid, so fchmod
+// there returns EPERM. Tightening a root-owned file is core's job, not
 // ghost's. We therefore tolerate EPERM/ENOSYS as a no-op (not a run failure) and
 // surface any other error. When ghost DOES own the file (standalone use, or a
 // re-run over a ghost-created file) the result is guaranteed 0600.
@@ -100,6 +105,30 @@ func createFileWithDir(path string) (*os.File, error) {
 		return nil, err
 	}
 	return file, nil
+}
+
+// mergeEnv returns base with each entry of extra applied: an entry replaces
+// every variable of the same name in base, and the result holds each name
+// once. syscall.Exec passes duplicate names through and the C library reads
+// the first one, so an override appended after the inherited value would not
+// take effect there. The names in extra are expected to be distinct.
+func mergeEnv(base, extra []string) []string {
+	if len(extra) == 0 {
+		return base
+	}
+	override := make(map[string]struct{}, len(extra))
+	for _, kv := range extra {
+		name, _, _ := strings.Cut(kv, "=")
+		override[name] = struct{}{}
+	}
+	merged := make([]string, 0, len(base)+len(extra))
+	for _, kv := range base {
+		name, _, _ := strings.Cut(kv, "=")
+		if _, ok := override[name]; !ok {
+			merged = append(merged, kv)
+		}
+	}
+	return append(merged, extra...)
 }
 
 func Execute(config *Config) (*Result, error) {
@@ -138,6 +167,9 @@ func Execute(config *Config) (*Result, error) {
 			cmd = exec.CommandContext(ctx, config.Command, config.Args...)
 		} else {
 			cmd = exec.Command(config.Command, config.Args...)
+		}
+		if len(config.Env) > 0 {
+			cmd.Env = mergeEnv(os.Environ(), config.Env)
 		}
 
 		inputFile, err := os.Open(config.InputFile)

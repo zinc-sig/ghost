@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/landlock-lsm/go-landlock/landlock"
 	llsyscall "github.com/landlock-lsm/go-landlock/landlock/syscall"
@@ -15,13 +16,16 @@ import (
 // Landlock.
 var landlockABI = llsyscall.LandlockGetABIVersion
 
-// ApplySandbox applies the Landlock filesystem restrictions shared by exec
-// and supervise. Read-only: /usr, /bin, /lib, /lib64, /etc, /opt, /proc, and
-// /sys/fs/cgroup, each ignored if missing. Read-write: /output, /tmp, and
+// ApplySandbox applies the Landlock filesystem restrictions shared by exec,
+// supervise, and run. Read-only: /usr, /bin, /lib, /lib64, /etc, /opt, /proc,
+// and /sys/fs/cgroup, each ignored if missing. Read-write: /output, /tmp, and
 // /dev, each ignored if missing, and the given work directory (see
-// WritableDirs). It returns the RequireLandlock error when the kernel does
-// not enforce Landlock.
-func ApplySandbox(workDir string) error {
+// WritableDirs). When input, the file the command receives as its standard
+// input, is a regular file, the command may also read that one file, so it
+// can reopen its standard input by path, for example as /dev/stdin. A nil
+// input, or one of another kind, adds no rule. It returns the RequireLandlock
+// error when the kernel does not enforce Landlock.
+func ApplySandbox(workDir string, input *os.File) error {
 	if workDir == "" {
 		return fmt.Errorf("sandbox: workDir must not be empty")
 	}
@@ -49,6 +53,21 @@ func ApplySandbox(workDir string) error {
 		// skipped; the work directory is required.
 		landlock.RWDirs(sharedWritableDirs...).IgnoreIfMissing(),
 		landlock.RWDirs(workDir),
+	}
+	if input != nil {
+		st, err := input.Stat()
+		if err != nil {
+			return fmt.Errorf("sandbox: stat input file: %w", err)
+		}
+		// A rule on a directory would cover every file below it, so only a
+		// regular file gets one, and only the read right. The rule names the
+		// open descriptor through /proc/self/fd, so it applies to the file the
+		// command holds even if its path now names another file. Without /proc
+		// there is no /dev/stdin to reopen, so the rule is skipped.
+		if st.Mode().IsRegular() {
+			rules = append(rules, landlock.PathAccess(llsyscall.AccessFSReadFile,
+				fmt.Sprintf("/proc/self/fd/%d", input.Fd())).IgnoreIfMissing())
+		}
 	}
 
 	if err := landlock.V5.BestEffort().RestrictPaths(rules...); err != nil {

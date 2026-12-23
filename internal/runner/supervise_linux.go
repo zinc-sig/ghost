@@ -92,6 +92,9 @@ func Supervise(config *Config) error {
 	} else {
 		cmd = exec.Command(config.Command, config.Args...)
 	}
+	if len(config.Env) > 0 {
+		cmd.Env = mergeEnv(os.Environ(), config.Env)
+	}
 	cmd.Stdin = inputFile
 	cmd.Stdout = newCappedWriter(outFile, budget)
 	cmd.Stderr = newCappedWriter(errFile, budget)
@@ -103,8 +106,10 @@ func Supervise(config *Config) error {
 	if config.Landlock {
 		// Applied to the parent pre-fork and inherited by the child. The
 		// ruleset keeps /proc and /sys/fs/cgroup readable, which the peak
-		// sampler and the memory-budget sampler below need.
-		if err := sandbox.ApplySandbox(config.SandboxWorkDir); err != nil {
+		// sampler and the memory-budget sampler below need. It also lets
+		// the command read inputFile, which it receives as its standard
+		// input.
+		if err := sandbox.ApplySandbox(config.SandboxWorkDir, inputFile); err != nil {
 			return fmt.Errorf("supervise: %w", err)
 		}
 	}

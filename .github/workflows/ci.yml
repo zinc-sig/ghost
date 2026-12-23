@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+# The jobs run on GitHub-hosted runners, not on the organization's
+# self-hosted pool that core and ui select through vars.DEFAULT_RUNNER. This
+# repository is public, so CI runs the code of pull requests from forks. On
+# the shared self-hosted host that code would run as a member of the docker
+# group, which gives root access to the host that also runs the private
+# repositories' jobs. Hosted runners are free for public repositories.
 jobs:
   test:
     runs-on: ubuntu-latest

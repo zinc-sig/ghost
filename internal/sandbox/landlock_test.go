@@ -68,7 +68,7 @@ func TestApplySandboxRefusesWithoutLandlock(t *testing.T) {
 	withLandlockABI(t, 0, errors.New("function not implemented"))
 	t.Setenv(EnvLandlockBestEffort, "")
 
-	err := ApplySandbox(t.TempDir())
+	err := ApplySandbox(t.TempDir(), nil)
 	if err == nil || !strings.Contains(err.Error(), "Landlock is unavailable") {
 		t.Fatalf("ApplySandbox() = %v, want the Landlock refusal", err)
 	}

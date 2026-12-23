@@ -44,10 +44,12 @@ func captureCopyErrorKind(root, workdir, rel string, err error) contract.ErrorKi
 }
 
 // stdinErrorKind classifies a failure to stage the spec's stdin path p. A
-// path outside the workspace or naming its root is the spec's fault, and a
-// missing file under a workspace that exists is one the spec names and the
-// run's commands did not leave; a rerun repeats both. A failure writing the
-// staged copy is a *fs.PathError on the staging path, which is the agent's
+// failure that a rerun repeats is ErrorKindCommand. That covers a path that
+// names the workspace root or leaves it through "..", and an absolute path
+// outside the workspace that fails to open. It also covers a missing file
+// under a workspace that exists, which the spec names and the run's commands
+// did not leave. A *fs.PathError on a path outside the workspace comes from
+// writing the staged copy or reading an outside file, which is the agent's
 // own.
 func stdinErrorKind(root, p string, err error) contract.ErrorKind {
 	var pathErr *fs.PathError

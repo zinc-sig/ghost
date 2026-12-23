@@ -66,9 +66,10 @@ func ExecuteExec(config *Config) error {
 
 	// Apply Landlock filesystem restrictions if requested. Network isolation
 	// is the container/cluster's responsibility (egress NetworkPolicy), not
-	// ghost's.
+	// ghost's. The input file opened above is the command's fd 0, and
+	// ApplySandbox lets the command read it again by path.
 	if config.Landlock {
-		if err := sandbox.ApplySandbox(config.SandboxWorkDir); err != nil {
+		if err := sandbox.ApplySandbox(config.SandboxWorkDir, inputFile); err != nil {
 			return fmt.Errorf("exec: %w", err)
 		}
 	}
@@ -107,7 +108,7 @@ func ExecuteExec(config *Config) error {
 	argv := append([]string{config.Command}, config.Args...)
 
 	// Replace the current process
-	return syscall.Exec(cmdPath, argv, os.Environ())
+	return syscall.Exec(cmdPath, argv, mergeEnv(os.Environ(), config.Env))
 }
 
 // dup3 wraps the dup3 syscall. With flags=0 it behaves like dup2.

@@ -2,7 +2,10 @@
 
 package sandbox
 
-import "errors"
+import (
+	"errors"
+	"os"
+)
 
 // landlockABI reports that Landlock is unavailable: it is a Linux feature.
 var landlockABI = func() (int, error) {
@@ -11,7 +14,7 @@ var landlockABI = func() (int, error) {
 
 // ApplySandbox applies no restrictions on non-Linux platforms, so it
 // returns the RequireLandlock error unless EnvLandlockBestEffort is set.
-func ApplySandbox(workDir string) error {
+func ApplySandbox(workDir string, input *os.File) error {
 	return RequireLandlock()
 }
 
