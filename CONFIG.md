@@ -96,7 +96,7 @@ text, are compared exactly.
 | `--upload-config` | Configuration as JSON | `'{"endpoint": "localhost:9000"}'` |
 | `--upload-config-kv` | Config key=value pairs (repeatable) | `"bucket=results"` |
 | `--upload-config-file` | Path to config JSON file | `upload-config.json` |
-| `--upload-files` | Additional files to upload (repeatable) | `"output.bin"` or `"local.txt:remote/path.txt"` |
+| `--upload-files` | Additional files or folders to upload (repeatable) | `"output.bin"`, `"local.txt:remote/path.txt"` or `"out/:results/"` |
 
 ### Webhook Configuration Flags
 
@@ -236,12 +236,14 @@ Examples:
 
 #### Additional Files Upload
 
-The `--upload-files` flag allows uploading files created by your command alongside the standard output/stderr files.
+The `--upload-files` flag allows uploading files and folders created by your command alongside the standard output/stderr files.
 
 Format: `local_path[:remote_path]`
 - If remote path is omitted, the local path is used as the remote path
 - Can be specified multiple times for multiple files
-- Files are validated to exist after command execution
+- Files and folders are validated to exist after command execution
+- A folder is uploaded with every file below it, and the files keep their paths in the folder
+- In a folder, symbolic links and special files are left out, and a line on stderr gives their number. A folder that is itself a symbolic link, or that holds a file or folder that cannot be read, fails the upload. An empty folder uploads nothing
 - All uploads respect the configured prefix
 
 Examples:
@@ -256,6 +258,9 @@ Examples:
 --upload-files "result1.csv" \
 --upload-files "result2.csv:data/result2.csv" \
 --upload-files "summary.json:reports/summary.json"
+
+# A folder: out/plots/a.png is uploaded to results/plots/a.png
+--upload-files "out/:results/"
 ```
 
 Example configurations:

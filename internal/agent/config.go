@@ -1,7 +1,8 @@
 // Package agent implements ghost's agent mode (RFD 0015): a long-lived
 // Temporal worker inside a grading container that joins a per-run task
-// queue, serves exactly two activities (fetch-submission and run-exec),
-// and runs each command in a sandboxed child process. The agent itself is
+// queue, serves the contract activities (fetch-submission, run-exec,
+// collect-files, and place-files), and runs each command in a sandboxed
+// child process. The agent itself is
 // never sandboxed. Landlock and RLIMIT_NPROC are process-wide and
 // irreversible, so the child (`ghost exec`) applies them just before
 // execve.

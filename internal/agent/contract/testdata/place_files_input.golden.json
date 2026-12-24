@@ -1,0 +1,23 @@
+{
+  "protocol_version": 5,
+  "files": [
+    {
+      "bucket": "course-1",
+      "key": "runs/55/written/0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+      "target_path": "main.py",
+      "size": 40,
+      "sha256": "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9"
+    },
+    {
+      "bucket": "course-1",
+      "key": "runs/55/written/f9e8d7c6b5a4938271605f4e3d2c1b0af9e8d7c6b5a4938271605f4e3d2c1b0a",
+      "target_path": "review/notes.txt",
+      "size": 7,
+      "sha256": "f9e8d7c6b5a4938271605f4e3d2c1b0af9e8d7c6b5a4938271605f4e3d2c1b0a"
+    }
+  ],
+  "protected": [
+    "tests/test_main.py",
+    "expected"
+  ]
+}

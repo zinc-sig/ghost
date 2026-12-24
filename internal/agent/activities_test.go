@@ -35,6 +35,12 @@ func TestProtocolMismatch(t *testing.T) {
 		{"FetchSubmission/placements at the oldest version", contract.FetchSubmissionActivity, contract.FetchSubmissionInput{ProtocolVersion: contract.MinProtocolVersion, Placements: placements}},
 		{"RunExec/above range", contract.RunExecActivity, contract.RunExecInput{ProtocolVersion: contract.ProtocolVersion + 1}},
 		{"RunExec/below range", contract.RunExecActivity, contract.RunExecInput{ProtocolVersion: contract.MinProtocolVersion - 1}},
+		{"CollectFiles/above range", contract.CollectFilesActivity, contract.CollectFilesInput{ProtocolVersion: contract.ProtocolVersion + 1}},
+		{"CollectFiles/at the placements version", contract.CollectFilesActivity, contract.CollectFilesInput{ProtocolVersion: contract.ProtocolVersionPlacements}},
+		{"CollectFiles/at the oldest version", contract.CollectFilesActivity, contract.CollectFilesInput{ProtocolVersion: contract.MinProtocolVersion}},
+		{"PlaceFiles/above range", contract.PlaceFilesActivity, contract.PlaceFilesInput{ProtocolVersion: contract.ProtocolVersion + 1}},
+		{"PlaceFiles/at the placements version", contract.PlaceFilesActivity, contract.PlaceFilesInput{ProtocolVersion: contract.ProtocolVersionPlacements}},
+		{"PlaceFiles/at the oldest version", contract.PlaceFilesActivity, contract.PlaceFilesInput{ProtocolVersion: contract.MinProtocolVersion}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

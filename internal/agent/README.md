@@ -1,8 +1,9 @@
 # Agent package
 
 Package `agent` is ghost's agent mode: a Temporal worker inside a grading
-container that serves the `ghost-fetch-submission` and `ghost-run-exec`
-activities of the contract in `contract/`. Each exec runs in a child
+container that serves the `ghost-fetch-submission`, `ghost-run-exec`,
+`ghost-collect-files`, and `ghost-place-files` activities of the contract in
+`contract/`. Each exec runs in a child
 `ghost exec` process that applies Landlock, the process limit, the per-file
 output cap, and the out-of-memory victim mark before `execve`; the agent
 itself is never sandboxed. The command reference is the agent section of
@@ -72,6 +73,73 @@ volume, so each falls back from a rename to a copy. A missing object key fails t
 targets is prepared; a target that escapes the workspace or names the root
 fails it before anything is written. The result counts every written target
 as one file.
+
+## Workspace files
+
+`ghost-collect-files` and `ghost-place-files` need protocol 5
+(`ProtocolVersionFiles`); an input below it is a protocol mismatch. They
+serve a prompt stage that runs in a container: core's tools read a stored
+copy of the workspace, and the files the model wrote are placed back before
+the next exec stage. Neither activity runs a command. Core must not
+schedule either while an exec of the run is running; the orphan sweep after
+each exec then leaves no student process that could change the workspace
+while they work. Both still treat everything a command left there as
+hostile: every path is opened beneath the workspace root one component at
+a time without following a symbolic link (`walkBeneath`, `openBeneath`). An input the agent cannot carry out fails with the
+non-retryable `GhostFilesInvalid`; a missing object key and a storage
+failure are plain errors core may retry.
+
+### Collecting
+
+The walk covers the named paths in byte-wise order, or the whole
+workspace. It is depth first, and each directory's entries are visited in
+byte-wise name order. It lists only regular files whose path
+`contract.FilePathValid` accepts. A symbolic link, a FIFO, a socket, a
+device, a file or directory the agent cannot open, and a refused name are
+left out, and none of them marks the result truncated. A directory with a
+refused name is not entered, because every path below it is refused too.
+A named path that does not exist adds nothing.
+
+A file is listed only while the listed files stay within `max_files`, their
+sizes within `max_total_bytes`, and their path bytes within
+`FilesMaxPathBytes`. A file that would pass one of them is left out, the
+result is marked `truncated`, and the walk goes on. The decision uses the
+size the open file reports, so a sparse file over the bound is never read.
+A listed file is read through a limit of that size plus one byte; a file
+that holds a different number of bytes fails the activity with a plain
+error, so the manifest never describes part of a file. The walk reads at
+most `collectMaxEntries` directory entries in all, which bounds the
+agent's memory whatever a command created; a walk that reaches the limit
+stops and marks the result truncated.
+
+A listed file within `max_file_bytes` is copied into the staging session
+while it is hashed, and the copy is uploaded to
+`contract.FileKey(key_prefix, sha256)`, so the stored bytes are the bytes
+the digest names. A larger file is listed with its size and digest, and
+`uploaded` false. Equal contents are uploaded once. A retry over the same
+workspace returns the same manifest and writes the same objects.
+
+### Placing
+
+The agent checks the whole input before it downloads anything: every
+target and protected path must pass `contract.FilePathValid`, the bounds
+must hold, no two targets may be equal or nest, and no target may equal a
+protected path, lie inside one, or hold one below it. The protected check
+compares paths alone. Every object is then downloaded into the staging
+session through a limit of its declared size plus one byte, and its size
+and SHA-256 are checked. The agent writes only when every object passed,
+so a refusal, a mismatch, or a missing key leaves the workspace as it was.
+
+Each target is written by `placeBeneath`. A non-directory where a parent
+directory must be, a symbolic link included, is removed and replaced by a
+directory with mode 0755. Whatever is at the target is removed, a
+directory with everything below it, and the target is created as a new
+file with mode 0644 (`O_CREAT|O_EXCL|O_NOFOLLOW`). A symbolic link at the
+target is therefore never followed, and a hard link at the target is never
+written through, so another name for the same file keeps its content. An
+entry the agent is not permitted to remove or create is
+`GhostFilesInvalid`, because a rerun meets the same entry. A retry
+replaces each target again with the same content.
 
 ## Exec errors and their kind
 

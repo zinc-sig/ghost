@@ -13,10 +13,10 @@ var agentCmd = &cobra.Command{
 	Use:   "agent",
 	Short: "Run as a Temporal worker inside a grading container",
 	Long: `Run ghost in agent mode (RFD 0015 grading runtime): a long-lived Temporal
-worker that joins a per-run task queue and serves exactly two activities:
-ghost-fetch-submission and ghost-run-exec. Each exec spec is run in a
-sandboxed child process ('ghost exec'); the agent itself is never
-sandboxed.
+worker that joins a per-run task queue and serves the contract activities:
+ghost-fetch-submission, ghost-run-exec, ghost-collect-files, and
+ghost-place-files. Each exec spec is run in a sandboxed child process
+('ghost exec'); the agent itself is never sandboxed.
 
 Configuration is read from GHOST_AGENT_* environment variables (see the
 agent contract). The agent scrubs every GHOST_AGENT_* variable from the

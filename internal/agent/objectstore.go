@@ -39,6 +39,11 @@ type ObjectStore interface {
 	// file behind; a missing key or bucket is reported as
 	// ErrObjectNotFound.
 	DownloadObject(ctx context.Context, bucket, key string, dests []string, mode os.FileMode) (int64, error)
+	// OpenObject opens the object at bucket/key for reading. The key is
+	// checked before the reader is returned, so a missing key or bucket is
+	// reported as ErrObjectNotFound before anything is read. The caller
+	// bounds how much it reads and closes the reader.
+	OpenObject(ctx context.Context, bucket, key string) (io.ReadCloser, error)
 }
 
 // minioStore is the production ObjectStore backed by minio-go.
@@ -164,6 +169,23 @@ func (s *minioStore) DownloadObject(ctx context.Context, bucket, key string, des
 	}
 	defer func() { _ = r.Close() }()
 	return writeObject(r, dests, mode)
+}
+
+func (s *minioStore) OpenObject(ctx context.Context, bucket, key string) (io.ReadCloser, error) {
+	// Stat first for the same reason as DownloadObject: GetObject is lazy
+	// and reports a missing key only on the first read.
+	if _, err := s.client.StatObject(ctx, bucket, key, minio.StatObjectOptions{}); err != nil {
+		switch minio.ToErrorResponse(err).Code {
+		case "NoSuchKey", "NoSuchBucket":
+			return nil, fmt.Errorf("agent: %s/%s: %w", bucket, key, ErrObjectNotFound)
+		}
+		return nil, fmt.Errorf("agent: failed to stat %s/%s: %w", bucket, key, err)
+	}
+	r, err := s.client.GetObject(ctx, bucket, key, minio.GetObjectOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("agent: failed to get %s/%s: %w", bucket, key, err)
+	}
+	return r, nil
 }
 
 // ErrObjectNotFound reports that an object key, or its bucket, does not

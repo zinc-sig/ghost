@@ -1,0 +1,18 @@
+{
+  "files": [
+    {
+      "path": "main.py",
+      "size": 12,
+      "sha256": "6f1ed002ab5595859014ebf0951522d9a1e1ef3fb19b3b02a7b1b1d4f0b4c0e1",
+      "uploaded": true,
+      "key": "runs/55/files/review/6f1ed002ab5595859014ebf0951522d9a1e1ef3fb19b3b02a7b1b1d4f0b4c0e1"
+    },
+    {
+      "path": "out/model.bin",
+      "size": 300000,
+      "sha256": "0c1b2a3948576e5f4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6",
+      "uploaded": false
+    }
+  ],
+  "truncated": true
+}
